@@ -44,7 +44,7 @@ const $ = (id) => document.getElementById(id);
 const els = {
   app: $('app'), status: $('feed-status'), btnRefresh: $('btn-refresh'), btnLock: $('btn-lock'),
   heroDate: $('hero-date'), heroSub: $('hero-sub'), pulseTag: $('pulse-tag'), tiles: $('tiles'),
-  clusters: $('clusters'), toast: $('toast'),
+  clusters: $('clusters'), centerTop: $('center-top'), toast: $('toast'),
   focus: $('focus'), focusFrame: $('focus-frame'), focusBack: $('focus-back'), focusTitle: $('focus-title'),
   focusPrev: $('focus-prev'), focusNext: $('focus-next'), focusPos: $('focus-pos'), focusOpen: $('focus-open'),
   gate: $('gate'), gateForm: $('gate-form'), gatePass: $('gate-pass'), gateRemember: $('gate-remember'),
@@ -187,6 +187,7 @@ function groupPreps(list) {
 }
 
 let clusters = [];
+let center = null;   // Meeting Prep centerpiece (from the encrypted feed), or null
 let stats = { tiles: [], clusters: {} };
 let manifestStamp = '';
 let feedGeneratedAt = '';
@@ -235,8 +236,8 @@ function buildClusters(manifest) {
   });
   return out;
 }
-const reportCount = () => clusters.filter((d) => !d.live).reduce((n, d) => n + d.n, 0);
-const newCount = () => clusters.filter((d) => !d.live).reduce((n, d) => n + d.fresh, 0);
+const reportCount = () => clusters.filter((d) => !d.live).reduce((n, d) => n + d.n, 0) + (center ? 1 : 0);
+const newCount = () => clusters.filter((d) => !d.live).reduce((n, d) => n + d.fresh, 0) + (center && center.date === today ? 1 : 0);
 
 // ----------------------------------------------------------------------------
 // header + live pulse
@@ -258,7 +259,7 @@ function renderHeader() {
   els.heroDate.append(`${now.toLocaleDateString('en-US', { weekday: 'long' })}, `,
     el('span', '', now.toLocaleDateString('en-US', { month: 'long', day: 'numeric' })));
   const n = newCount();
-  els.heroSub.textContent = `${total} report${total === 1 ? '' : 's'} across ${clusters.length} cluster${clusters.length === 1 ? '' : 's'} · ${n} new today`;
+  els.heroSub.textContent = `${total} report${total === 1 ? '' : 's'} across ${clusters.length} cluster${clusters.length === 1 ? '' : 's'}${center ? ' + Meeting Prep' : ''} · ${n} new today`;
 }
 
 function sparkPoints(vals) {
@@ -303,7 +304,7 @@ function renderTiles() {
     }
     b.append(el('span', 't-src', t.live ? (t.stale ? 'STALE · ' : '') + shortSource(t.source) : shortNeed(t.need)));
     b.addEventListener('click', () => {
-      if (clusters.some((c) => c.id === t.cluster)) { userInput(); state.pin = t.cluster; state.hover = null; update(); }
+      if (clusters.some((c) => c.id === t.cluster)) { userInput(); peekClose(true); state.pin = t.cluster; state.hover = null; update(); }
     });
     els.tiles.append(b);
   }
@@ -312,14 +313,17 @@ const shortSource = (s) => String(s || '').replace(/ via MCP \(read-only\)/, '')
 const shortNeed = (s) => (/GA4|Google Analytics/.test(s || '') ? 'Needs a GA4 / traffic feed' : /Amex/.test(s || '') ? 'Needs a recurring Amex report' : 'No feed yet');
 
 // ----------------------------------------------------------------------------
-// clusters (port of the design's renderVals)
+// layout: Meeting Prep at the center, clusters in a ring around it
 // ----------------------------------------------------------------------------
 const state = { hover: null, pin: null, demo: null, cols: 5 };
 const rgba = (hex, a) => { const n = parseInt(hex.slice(1), 16); return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${a})`; };
 const px = (v) => `${Math.round(v * 10) / 10}px`;
 const off = (v) => `${v < 0 ? '- ' : '+ '}${Math.round(Math.abs(v) * 10) / 10}px`;
 const S = (node, styles) => { for (const k in styles) node.style[k] = styles[k]; };
-let nodes = [];   // per cluster DOM refs
+let nodes = [];          // per cluster DOM refs
+let centerNode = null;   // the Meeting Prep centerpiece
+let placedMode = '';
+let rowEls = [];         // ring mode: [{kind, el, nodes}]
 
 function chipPlan(d) {
   let chipCount, moreN = 0;
@@ -327,9 +331,51 @@ function chipPlan(d) {
   else { const k = Math.min(d.n, 6); moreN = d.n - k; chipCount = k + 1; }
   return { chipCount, moreN };
 }
+const layoutMode = () => { const w = window.innerWidth || 1440; return w < 720 ? 'phone' : (w < 1100 ? 'tablet' : 'ring'); };
+const colsFor = () => ({ phone: 1, tablet: 3, ring: 5 })[layoutMode()];
+
+/** Clockwise ring: top row (left to right), right side, bottom row (right to left), left side. */
+function ringPlan(list) {
+  const n = list.length;
+  const sides = Math.min(2, n);
+  const rest = n - sides;
+  const top = Math.ceil(rest / 2), bottom = rest - top;
+  const topRow = list.slice(0, top);
+  const right = sides > 0 ? list[top] : null;
+  const bottomRow = list.slice(top + 1, top + 1 + bottom).reverse();
+  const left = sides > 1 ? list[top + 1 + bottom] : null;
+  return { topRow, right, bottomRow, left };
+}
+
+function placeCells() {
+  const mode = layoutMode();
+  placedMode = mode;
+  els.clusters.textContent = '';
+  els.centerTop.textContent = '';
+  rowEls = [];
+  els.clusters.dataset.mode = mode;
+  document.body.dataset.mode = mode;
+  const cellOf = (N) => N.cell;
+  if (mode === 'ring') {
+    const plan = ringPlan(nodes);
+    const mkRow = (kind, list) => { const r = el('div', 'row ' + kind); list.forEach((N) => r.append(cellOf(N))); els.clusters.append(r); rowEls.push({ kind, el: r, nodes: list }); return r; };
+    if (plan.topRow.length) mkRow('top', plan.topRow);
+    const mid = el('div', 'row mid');
+    if (plan.left) mid.append(plan.left.cell);
+    if (centerNode) mid.append(centerNode.cell);
+    if (plan.right) mid.append(plan.right.cell);
+    els.clusters.append(mid);
+    rowEls.push({ kind: 'mid', el: mid, nodes: [plan.left, plan.right].filter(Boolean) });
+    if (plan.bottomRow.length) mkRow('bottom', plan.bottomRow);
+  } else {
+    if (centerNode && mode === 'phone') els.centerTop.append(centerNode.cell);   // phone: Meeting Prep sits at the very top
+    else if (centerNode) els.clusters.append(centerNode.cell);
+    nodes.forEach((N) => els.clusters.append(N.cell));
+  }
+}
 
 function buildClusterDom() {
-  els.clusters.textContent = '';
+  peekClose(true);
   nodes = clusters.map((d, ci) => {
     const cell = el('div', 'cell');
     const inner = el('div', 'inner');
@@ -358,8 +404,16 @@ function buildClusterDom() {
       const title = isMore ? `+${moreN} more` : r.title;
       const date = isMore ? '' : (r.live ? 'Live' : fmtShort(r.date)) + (r.isNew ? ' · new' : '');
       m.append(el('span', 'mt', title), el('span', 'md', date));
-      m.setAttribute('aria-label', isMore ? `Open the other ${moreN} ${d.unit}` : `Open report: ${title}`);
-      m.addEventListener('click', (e) => { e.stopPropagation(); userInput(); openFocus(d, isMore ? chipCount - 1 : k); });
+      m.setAttribute('aria-label', isMore ? `Open the other ${moreN} ${d.unit}` : `Preview report: ${title}`);
+      if (isMore) {
+        m.addEventListener('click', (e) => { e.stopPropagation(); userInput(); peekClose(true); openFocus(d, chipCount - 1); });
+      } else {
+        // Hover (after a short intent delay) expands the report front and center; click pins it.
+        m.addEventListener('mouseenter', () => { peekSource(m, true); peekSchedule(m, d, k, PEEK_INTENT_MS); });
+        m.addEventListener('mouseleave', () => peekSource(m, false));
+        m.addEventListener('focus', () => { userInput(); peekSchedule(m, d, k, PEEK_INTENT_MS); });
+        m.addEventListener('click', (e) => { e.stopPropagation(); userInput(); peekClick(m, d, k); });
+      }
       moons.push({ node: m, j, k, isChip: j < chipCount, isNew: !!(r && r.isNew) && !isMore });
       inner.append(m);
     }
@@ -379,25 +433,116 @@ function buildClusterDom() {
     inner.prepend(ring); inner.append(core, label, cs);
     cell.append(inner);
     cell.dataset.cluster = d.id;
-    els.clusters.append(cell);
     return { d, ci, cell, inner, ring, core, burst, moons, label, cs, empty, n };
   });
-  els.clusters.onmouseleave = () => { if (state.hover) { state.hover = null; update(); } };
+  centerNode = buildCenter();
+  placeCells();
+  els.clusters.onmouseleave = () => { if (peek.open) return; if (state.hover) { state.hover = null; update(); } };
 }
 
+// ----------------------------------------------------------------------------
+// the centerpiece: Meeting Prep
+// ----------------------------------------------------------------------------
+const CENTER_COLOR = '#FF8AD8';
+function centerLabelDate(iso) {
+  const d = parseDate(iso);
+  return d ? d.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' }) : '';
+}
+function buildCenter() {
+  const c = center;
+  const cell = el('div', 'cell center');
+  cell.dataset.cluster = 'center';
+  cell.tabIndex = 0;
+  cell.setAttribute('role', 'button');
+  const inner = el('div', 'inner');
+  const ring = el('div', 'ring'); ring.setAttribute('aria-hidden', 'true');
+  const core = el('div', 'ccore');
+  const t = (c && c.teaser) || {};
+  const count = c ? (t.meetingCount != null ? t.meetingCount : '·') : '—';
+  core.append(el('span', 'hv', String(count)), el('span', 'hl', c ? (count === 1 ? 'meeting' : 'meetings') : 'no prep yet'));
+  const body = el('div', 'cbody');
+  body.append(el('div', 'eyebrow', 'MEETING PREP'));
+  if (!c) {
+    body.append(el('div', 'cdate', 'No meeting prep yet'),
+      el('p', 'cteaser muted', 'The Personal Assistant posts the brief on weekday mornings. It will appear here automatically.'));
+    cell.setAttribute('aria-label', 'Meeting Prep: none available yet');
+  } else {
+    const isToday = c.date === today;
+    const head = el('div', 'cdate', centerLabelDate(c.date));
+    const badge = el('span', 'cbadge' + (isToday ? ' today' : ' old'), isToday ? 'Today' : `Latest available · ${fmtShort(c.date)}`);
+    const hr = el('div', 'chead'); hr.append(head, badge);
+    body.append(hr);
+    const line = [t.headline && !/^\d+ /.test(t.headline) ? t.headline : '', (t.chips || []).filter((x) => /meeting|external|internal/i.test(x)).join(' · ')].filter(Boolean).join(' — ');
+    if (line) body.append(el('p', 'cteaser', line));
+    if (t.meetings && t.meetings.length) {
+      const ul = el('ul', 'cmeet');
+      for (const m of t.meetings.slice(0, 4)) {
+        const li = el('li'); li.append(el('time', '', m.time || ''), el('span', '', m.title));
+        ul.append(li);
+      }
+      if (t.meetings.length > 4) ul.append(el('li', 'more', `+${t.meetings.length - 4} more`));
+      body.append(ul);
+    }
+    body.append(el('div', 'chint', 'Hover to read · click to pin'));
+    cell.setAttribute('aria-label', `Meeting Prep for ${centerLabelDate(c.date)}${isToday ? '' : ' (latest available)'}. Open preview`);
+  }
+  S(cell, { borderColor: rgba(CENTER_COLOR, 0.35), background: 'rgba(255,255,255,0.04)' });
+  inner.append(ring, core, body);
+  cell.append(inner);
+  if (c) {
+    const rep = { title: c.title, href: c.href, date: c.date, bot: c.bot };
+    const pseudo = { id: 'center', name: 'Meeting Prep', color: CENTER_COLOR, reports: [rep], unit: 'report' };
+    cell.addEventListener('mouseenter', () => { userInput(); peekSource(cell, true); peekSchedule(cell, pseudo, 0, PEEK_CENTER_MS); });
+    cell.addEventListener('mouseleave', () => peekSource(cell, false));
+    cell.addEventListener('focus', () => { userInput(); peekSchedule(cell, pseudo, 0, PEEK_CENTER_MS); });
+    cell.addEventListener('click', () => { userInput(); peekClick(cell, pseudo, 0); });
+    cell.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); peekClick(cell, pseudo, 0); } });
+  }
+  return { cell, inner, ring, core };
+}
+
+// ----------------------------------------------------------------------------
+// layout update (hover / pin expansion)
+// ----------------------------------------------------------------------------
 function update() {
-  const cols = state.cols;
+  const mode = layoutMode();
+  if (mode !== placedMode) { state.cols = colsFor(); placeCells(); }
+  const cols = state.cols = colsFor();
   const active = state.hover || state.pin || state.demo || null;
-  const idx = clusters.findIndex((d) => d.id === active);
-  const aCol = idx >= 0 ? idx % cols : -1;
-  const aRow = idx >= 0 ? Math.floor(idx / cols) : -1;
-  const rows = Math.ceil(clusters.length / cols);
-  const restH = cols === 1 ? 240 : 300;
-  const colParts = [], rowParts = [];
-  for (let c = 0; c < cols; c++) colParts.push(c === aCol ? '2.8fr' : '1fr');
-  for (let r = 0; r < rows; r++) rowParts.push(aRow < 0 ? `${restH}px` : (r === aRow ? '400px' : (cols === 5 ? '200px' : `${restH}px`)));
-  els.clusters.style.gridTemplateColumns = colParts.join(' ');
-  els.clusters.style.gridTemplateRows = rowParts.join(' ');
+  const activeIdx = clusters.findIndex((d) => d.id === active);
+  const anyActive = activeIdx >= 0;
+  const hasCenter = !!centerNode;
+  els.centerTop.style.height = mode === 'phone' && hasCenter ? '236px' : '';
+
+  if (mode === 'ring') {
+    // Each ring row is its own flex row, so an expanding cluster only borrows width from its
+    // row neighbours (including the center) and can never overlap anything.
+    const REST = { top: 300, mid: 340, bottom: 300 };
+    const SQUEEZED = { top: 200, mid: 230, bottom: 200 };
+    const heights = rowEls.map((r) => {
+      const hasActive = r.nodes.some((N) => N.d.id === active);
+      return anyActive ? (hasActive ? 400 : SQUEEZED[r.kind]) : REST[r.kind];
+    });
+    els.clusters.style.gridTemplateColumns = '1fr';
+    els.clusters.style.gridTemplateRows = heights.map(px).join(' ');
+    for (const r of rowEls) {
+      for (const N of r.nodes) N.cell.style.flex = N.d.id === active ? '2.8 1 0' : '1 1 0';
+      const c = r.el.querySelector('.cell.center');
+      if (c) c.style.flex = '3 1 0';
+    }
+  } else {
+    const rowsN = Math.ceil(clusters.length / cols);
+    const colParts = [], rowParts = [];
+    const aCol = anyActive ? activeIdx % cols : -1, aRow = anyActive ? Math.floor(activeIdx / cols) : -1;
+    for (let c = 0; c < cols; c++) colParts.push(c === aCol ? '2.8fr' : '1fr');
+    if (hasCenter && mode === 'tablet') rowParts.push('270px');
+    const restH = cols === 1 ? 240 : 300;
+    for (let r = 0; r < rowsN; r++) rowParts.push(aRow < 0 ? `${restH}px` : (r === aRow ? '400px' : `${restH}px`));
+    els.clusters.style.gridTemplateColumns = colParts.join(' ');
+    els.clusters.style.gridTemplateRows = rowParts.join(' ');
+    if (hasCenter && mode === 'tablet') centerNode.cell.style.gridColumn = '1 / -1';
+    if (hasCenter && mode === 'phone') { els.centerTop.style.height = '236px'; centerNode.cell.style.height = '100%'; }
+  }
 
   for (const N of nodes) {
     const { d, ci } = N;
@@ -410,7 +555,7 @@ function update() {
     const { chipCount } = chipPlan(d);
     N.cell.classList.toggle('active', isA);
     S(N.cell, { borderColor: isA ? rgba(d.color, 0.5) : 'rgba(255,255,255,0)', background: isA ? 'rgba(255,255,255,0.04)' : 'rgba(255,255,255,0)', opacity: dim ? 0.45 : 1 });
-    N.inner.style.transform = `scale(${dim && cols === 5 ? 0.8 : 1})`;
+    N.inner.style.transform = `scale(${dim && mode === 'ring' ? 0.8 : 1})`;
     S(N.ring, { left: `calc(50% - ${px(r)})`, top: `calc(50% - ${px(22 + r)})`, width: px(2 * r), height: px(2 * r), opacity: isA ? 0 : 1 });
     S(N.core, {
       width: px(size), height: px(size),
@@ -452,19 +597,128 @@ function update() {
     S(N.cs, { opacity: isA ? 1 : 0, transitionDelay: isA ? '0.18s' : '0s' });
     if (N.empty) S(N.empty, { left: '210px', top: 'calc(50% - 30px)', opacity: isA ? 1 : 0, transitionDelay: isA ? '0.2s' : '0s' });
   }
+  if (centerNode) {
+    centerNode.cell.classList.toggle('squeezed', anyActive);
+    S(centerNode.cell, { opacity: peek.open && peek.key === 'center:0' ? 1 : (anyActive ? 0.8 : 1) });
+  }
+  // If the cluster that owns the open (unpinned) preview collapsed, let the preview go too.
+  if (peek.open && !peek.pinned && peek.clusterId !== 'center' && peek.clusterId !== active && !peek.overPanel) { peek.srcs.clear(); peekScheduleClose(); }
 }
 
-const colsFor = () => { const w = window.innerWidth || 1440; return w < 720 ? 1 : (w < 1100 ? 3 : 5); };
+const lastMouse = { x: -1, y: -1 };
+addEventListener('pointermove', (e) => { lastMouse.x = e.clientX; lastMouse.y = e.clientY; }, { passive: true });
 function measure() {
-  const cols = colsFor();
-  if (cols !== state.cols) { state.cols = cols; update(); }
+  if (layoutMode() !== placedMode || colsFor() !== state.cols) update();
 }
+
+// ----------------------------------------------------------------------------
+// report preview ("peek"): one shared front-and-center panel for the center card and every
+// cluster report. Hover (after an intent delay) opens it, leaving card + panel closes it
+// (with a grace delay), click pins it, Esc / close button / click outside unpins.
+// ----------------------------------------------------------------------------
+const PEEK_INTENT_MS = 320;     // cluster reports: sweeping across a list must not trigger a panel
+const PEEK_CENTER_MS = 180;     // the centerpiece opens a little quicker
+const PEEK_GRACE_MS = 280;      // time to travel from the card into the panel without closing
+const peekEl = $('peek'), peekBackdrop = $('peek-backdrop'), peekFrame = $('peek-frame'), peekTitle = $('peek-title'),
+  peekMeta = $('peek-meta'), peekPin = $('peek-pinned'), peekFull = $('peek-full'), peekNew = $('peek-newtab'), peekX = $('peek-close');
+const peek = { open: false, pinned: false, key: null, d: null, idx: -1, clusterId: null, openT: 0, closeT: 0, overPanel: false, srcs: new Set(), srcEl: null, anim: null };
+
+function peekSource(node, over) { if (over) peek.srcs.add(node); else { peek.srcs.delete(node); clearTimeout(peek.openT); peekScheduleClose(); } }
+function peekScheduleClose() {
+  if (!peek.open || peek.pinned) return;
+  clearTimeout(peek.closeT);
+  peek.closeT = setTimeout(() => { if (!peek.overPanel && peek.srcs.size === 0 && !peek.pinned) peekClose(); }, PEEK_GRACE_MS);
+}
+function peekSchedule(node, d, idx, delay) {
+  clearTimeout(peek.closeT);
+  const key = `${d.id}:${idx}`;
+  if (peek.open && peek.key === key) return;
+  if (peek.pinned) return;               // a pinned panel stays until it is dismissed
+  clearTimeout(peek.openT);
+  peek.openT = setTimeout(() => { if (peek.srcs.has(node) || document.activeElement === node) peekOpen(node, d, idx); }, delay);
+}
+function peekClick(node, d, idx) {
+  const key = `${d.id}:${idx}`;
+  clearTimeout(peek.openT);
+  if (peek.open && peek.key === key) { if (peek.pinned) peekClose(); else peekSetPinned(true); return; }
+  peekOpen(node, d, idx);
+  peekSetPinned(true);
+}
+function peekSetPinned(p) {
+  peek.pinned = p;
+  peekEl.classList.toggle('pinned', p);
+  peekBackdrop.classList.toggle('pinned', p);
+  peekPin.hidden = !p;
+}
+function peekOpen(node, d, idx) {
+  const report = d.reports[idx];
+  if (!report) return;
+  const wasOpen = peek.open;
+  peek.open = true; peek.key = `${d.id}:${idx}`; peek.d = d; peek.idx = idx; peek.clusterId = d.id; peek.srcEl = node;
+  clearTimeout(peek.closeT);
+  peekEl.style.setProperty('--accent', d.color || CENTER_COLOR);
+  peekEl.dataset.cluster = d.id;
+  peekTitle.textContent = report.title || 'Report';
+  const stale = d.id === 'center' && report.date !== today;
+  peekMeta.textContent = [d.name, report.live ? 'Live' : fmtLong(report.date) + (stale ? ' · latest available, not today’s' : ''), report.bot].filter(Boolean).join(' · ');
+  peekNew.href = report.live ? report.href : new URL(report.href, HUB_BASE).href;
+  peekFrame.removeAttribute('src');
+  const key = peek.key;
+  if (report.live) { peekFrame.removeAttribute('srcdoc'); peekFrame.src = report.href; }
+  else {
+    peekFrame.srcdoc = '<body style="margin:0;background:#fff;font:15px system-ui;color:#667">&nbsp;Loading…</body>';
+    loadReportHtml(report).then((html) => { if (peek.open && peek.key === key) peekFrame.srcdoc = prepareHtml(html, report); })
+      .catch(() => { if (peek.open && peek.key === key) peekFrame.srcdoc = '<body style="margin:0;display:grid;place-items:center;height:100vh;font:16px system-ui;background:#0C0A22;color:#FFB38A">Could not load this report.</body>'; });
+  }
+  peekEl.hidden = false; peekBackdrop.hidden = false;
+  document.body.classList.add('peeking');
+  if (!wasOpen && !reducedMotion && peekEl.animate) {
+    if (peek.anim) peek.anim.cancel();
+    const r = node.getBoundingClientRect(), p = peekEl.getBoundingClientRect();
+    const dx = r.left + r.width / 2 - (p.left + p.width / 2), dy = r.top + r.height / 2 - (p.top + p.height / 2);
+    peek.anim = peekEl.animate([
+      { opacity: 0, transform: `translate(${dx}px, ${dy}px) scale(${Math.max(0.15, r.width / p.width)}, ${Math.max(0.15, r.height / p.height)})` },
+      { opacity: 1, transform: 'none' },
+    ], { duration: 260, easing: 'cubic-bezier(0.2,0.8,0.2,1)' });
+    peekBackdrop.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 220 });
+  }
+  if (d.id !== 'center' && state.hover !== d.id && !state.pin) { state.hover = d.id; update(); }
+}
+function peekClose(instant = false) {
+  clearTimeout(peek.openT); clearTimeout(peek.closeT);
+  if (!peek.open) return;
+  peek.open = false; peek.pinned = false; peek.key = null; peek.overPanel = false; peek.srcs.clear();
+  peekEl.classList.remove('pinned'); peekBackdrop.classList.remove('pinned'); peekPin.hidden = true;
+  document.body.classList.remove('peeking');
+  const done = () => { if (!peek.open) { peekEl.hidden = true; peekBackdrop.hidden = true; peekFrame.removeAttribute('src'); peekFrame.srcdoc = ''; } };
+  if (!instant && !reducedMotion && peekEl.animate) {
+    if (peek.anim) peek.anim.cancel();
+    peek.anim = peekEl.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'scale(0.97)' }], { duration: 160, easing: 'ease-in' });
+    peek.anim.onfinish = done; peek.anim.oncancel = done;
+  } else done();
+  // Re-sync the cluster hover with wherever the pointer actually is now.
+  if (!state.pin) {
+    const under = lastMouse.x >= 0 ? document.elementFromPoint(lastMouse.x, lastMouse.y) : null;
+    const cell = under && under.closest && under.closest('.cell');
+    const next = cell && cell.dataset.cluster !== 'center' ? cell.dataset.cluster : null;
+    if (state.hover !== next) { state.hover = next; update(); }
+  }
+}
+peekEl.addEventListener('mouseenter', () => { peek.overPanel = true; clearTimeout(peek.closeT); });
+peekEl.addEventListener('mouseleave', () => { peek.overPanel = false; peekScheduleClose(); });
+peekX.addEventListener('click', () => peekClose());
+peekBackdrop.addEventListener('click', () => { if (peek.pinned) peekClose(); });
+peekFull.addEventListener('click', () => { const { d, idx } = peek; peekClose(true); if (d) openFocus(d, idx); });
+peekFrame.addEventListener('load', () => {
+  let doc; try { doc = peekFrame.contentDocument; } catch (_) { return; }
+  if (doc) doc.addEventListener('keydown', (e) => { if (e.key === 'Escape') peekClose(); });
+});
 
 // Idle auto-tour (the design's autoDemo), only after a long pause and never while hovering or pinned.
 let lastInput = Date.now(), tourStep = 0;
 function userInput() { lastInput = Date.now(); if (state.demo) { state.demo = null; tourStep = 0; update(); } }
 setInterval(() => {
-  if (reducedMotion || !clusters.length || els.app.hidden || !els.focus.hidden) return;
+  if (reducedMotion || !clusters.length || els.app.hidden || !els.focus.hidden || peek.open) return;
   if (state.hover || state.pin || Date.now() - lastInput < IDLE_TOUR_MS) { if (state.demo) { state.demo = null; update(); } return; }
   const ids = clusters.map((d) => d.id);
   const next = tourStep % 3 < 2 ? ids[Math.floor(tourStep / 3) % ids.length] : null;
@@ -529,7 +783,8 @@ els.focusFrame.addEventListener('load', () => {
 });
 addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
-  if (!els.focus.hidden) closeFocus();
+  if (peek.open) peekClose();
+  else if (!els.focus.hidden) closeFocus();
   else if (state.pin || state.hover) { state.pin = null; state.hover = null; update(); }
 });
 
@@ -544,11 +799,12 @@ function toast(msg) {
   toastTimer = setTimeout(() => { els.toast.hidden = true; }, 2600);
 }
 function applyManifest(manifest, announce) {
-  const stamp = JSON.stringify([manifest.lands || [], manifest.stats || {}, localIso()]);
+  const stamp = JSON.stringify([manifest.lands || [], manifest.stats || {}, manifest.center || null, localIso()]);
   const changed = stamp !== manifestStamp;
   feedGeneratedAt = manifest.generatedAt || '';
   if (changed) {
     const before = reportCount();
+    center = manifest.center || null;
     clusters = buildClusters(manifest);
     stats = manifest.stats || { tiles: [], clusters: {} };
     manifestStamp = stamp;
