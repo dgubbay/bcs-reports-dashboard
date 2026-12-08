@@ -325,6 +325,7 @@ let centerNode = null;   // the Meeting Prep centerpiece
 let placedMode = '';
 let rowEls = [];         // ring mode: [{kind, el, nodes}]
 
+const TILE_H = 30, TILE_PITCH = 44, TILE_MAX_W = 300;   // expanded-cluster report tiles
 function chipPlan(d) {
   let chipCount, moreN = 0;
   if (d.n <= 7) chipCount = d.n;
@@ -404,6 +405,7 @@ function buildClusterDom() {
       const title = isMore ? `+${moreN} more` : r.title;
       const date = isMore ? '' : (r.live ? 'Live' : fmtShort(r.date)) + (r.isNew ? ' · new' : '');
       m.append(el('span', 'mt', title), el('span', 'md', date));
+      m.title = isMore ? `${moreN} more ${d.unit}` : [title, date].filter(Boolean).join(' · ');
       m.setAttribute('aria-label', isMore ? `Open the other ${moreN} ${d.unit}` : `Preview report: ${title}`);
       if (isMore) {
         m.addEventListener('click', (e) => { e.stopPropagation(); userInput(); peekClose(true); openFocus(d, chipCount - 1); });
@@ -571,10 +573,12 @@ function update() {
       const { j, k, isChip, isNew } = m;
       let st;
       if (isA) {
-        const y = (k - (chipCount - 1) / 2) * 50;
-        const x = 96 + Math.sqrt(40000 - y * y) - 132.3;
-        st = { left: px(104 + x), top: `calc(50% ${off(y - 25)})`, width: `calc(100% - ${px(104 + x + 16)})`, height: '40px',
-          padding: '0 12px', borderRadius: '12px', borderColor: isNew ? d.color : 'rgba(255,255,255,0.16)', background: 'rgba(255,255,255,0.06)',
+        // Compact report tiles (Dec 8): 30px tall on a 44px pitch, a gentle arc, capped width,
+        // so the gaps around them are dead space and brushing across a cluster doesn't hit one.
+        const y = (k - (chipCount - 1) / 2) * TILE_PITCH;
+        const x = (96 + Math.sqrt(40000 - y * y) - 132.3) * 0.35;
+        st = { left: px(196 + x), top: `calc(50% ${off(y - TILE_H / 2)})`, width: `min(${TILE_MAX_W}px, calc(100% - ${px(196 + x + 28)}))`, height: px(TILE_H),
+          padding: '0 10px', borderRadius: '9px', borderColor: isNew ? d.color : 'rgba(255,255,255,0.16)', background: 'rgba(255,255,255,0.06)',
           opacity: isChip ? 1 : 0, pointerEvents: isChip ? 'auto' : 'none', animation: 'none', transitionDelay: `${Math.round(k * 4) / 100}s` };
         m.node.tabIndex = isChip ? 0 : -1;
         m.node.querySelectorAll('span').forEach((s) => { s.style.opacity = 1; s.style.transitionDelay = `${Math.round((0.22 + k * 0.04) * 100) / 100}s`; });
@@ -616,7 +620,7 @@ function measure() {
 // cluster report. Hover (after an intent delay) opens it, leaving card + panel closes it
 // (with a grace delay), click pins it, Esc / close button / click outside unpins.
 // ----------------------------------------------------------------------------
-const PEEK_INTENT_MS = 320;     // cluster reports: sweeping across a list must not trigger a panel
+const PEEK_INTENT_MS = 550;     // cluster reports: sweeping across a list must not trigger a panel (was 320)
 const PEEK_CENTER_MS = 180;     // the centerpiece opens a little quicker
 const PEEK_GRACE_MS = 280;      // time to travel from the card into the panel without closing
 const peekEl = $('peek'), peekBackdrop = $('peek-backdrop'), peekFrame = $('peek-frame'), peekTitle = $('peek-title'),
