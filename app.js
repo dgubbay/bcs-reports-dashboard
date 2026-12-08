@@ -427,7 +427,8 @@ function buildClusterDom() {
     const ring = el('div', 'ring'); ring.setAttribute('aria-hidden', 'true');
     const core = el('button', 'core'); core.type = 'button';
     const burst = el('span', 'burst'); burst.setAttribute('aria-hidden', 'true');
-    core.append(burst, el('span', 'hv', d.head[0]), el('span', 'hl', d.head[1]));
+    const hn = el('span', 'hn', d.name); hn.style.color = d.color; if (d.name.length > 12) hn.classList.add('long');
+    core.append(burst, hn, el('span', 'hv', d.head[0]), el('span', 'hl', d.head[1]));
     S(core, { borderColor: d.color, boxShadow: `0 0 0 6px ${rgba(d.color, 0.12)}, 0 0 44px ${rgba(d.color, 0.22)}` });
     burst.style.borderColor = d.color;
     core.querySelector('.hl').style.color = d.color;
@@ -649,6 +650,7 @@ function update() {
       left: isA ? '24px' : '50%', top: isA ? '18px' : `calc(50% ${off(-22 + D0 / 2 + 28)})`,
       transform: isA ? 'translateX(0%)' : 'translateX(-50%)', textAlign: isA ? 'left' : 'center',
     });
+    N.label.classList.toggle('named-core', !isA && !phoneList);   // name lives inside the core when collapsed
     if (phoneList) S(N.cs, { left: '16px', right: 'auto', top: 'calc(50% + 46px)', width: '118px', flexDirection: 'column', gap: '6px', textAlign: 'left' });
     else S(N.cs, { left: 'auto', right: '18px', top: '16px', width: 'auto', flexDirection: 'row', gap: '18px', textAlign: 'right' });
     S(N.cs, { opacity: isA ? 1 : 0, transitionDelay: isA ? '0.18s' : '0s' });
