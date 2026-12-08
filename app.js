@@ -325,7 +325,51 @@ let centerNode = null;   // the Meeting Prep centerpiece
 let placedMode = '';
 let rowEls = [];         // ring mode: [{kind, el, nodes}]
 
-const TILE_H = 30, TILE_PITCH = 44, TILE_MAX_W = 300;   // expanded-cluster report tiles
+// Expanded-cluster report tiles (Dec 8): compact 30px pills arranged on an orbit around the core,
+// with dead space between them so brushing across a cluster doesn't hit one.
+const TILE_H = 30, TILE_GAP = 10, ACTIVE_H = 400, ACTIVE_CORE = 128, ORBIT_DY = 14;
+/** Expected width of the expanded cluster cell once its flex/grid transition settles. */
+function activeWidth(d) {
+  const mode = layoutMode();
+  const W = els.clusters.clientWidth || 1200;
+  if (mode === 'ring') {
+    const r = rowEls.find((x) => x.nodes.some((N) => N.d.id === d.id));
+    if (!r) return 600;
+    const kids = r.el.children.length;
+    const flex = 2.8 + (r.nodes.length - 1) + (r.el.querySelector('.cell.center') ? 3 : 0);
+    return (W - 12 * (kids - 1)) * 2.8 / flex;
+  }
+  if (mode === 'tablet') return (W - 24) * 2.8 / 4.8;
+  return W;
+}
+/** Evenly spaced tile positions (centres, relative to the orbit centre) on an ellipse around the core. */
+function orbitPlan(count, W) {
+  const ry = 128;                                        // top tile sits below the label + stats row
+  const start = count === 1 ? 0 : count === 2 ? 0 : -90;
+  const step = count === 2 ? 180 : 360 / Math.max(count, 1);
+  for (let tw = Math.min(176, W * 0.32); tw >= 96; tw -= 4) {
+    const rx = W / 2 - tw / 2 - 14;
+    const pts = [];
+    for (let i = 0; i < count; i++) {
+      const a = (start + i * step) * Math.PI / 180;
+      pts.push({ x: rx * Math.cos(a), y: ry * Math.sin(a) });
+    }
+    let okay = true;
+    for (let i = 0; i < count && okay; i++) {
+      // keep clear of the core
+      const p = pts[i];
+      const dx = Math.max(Math.abs(p.x) - tw / 2, 0), dy = Math.max(Math.abs(p.y) - TILE_H / 2, 0);
+      if (Math.hypot(dx, dy) < ACTIVE_CORE / 2 + 12) okay = false;
+      for (let j = i + 1; j < count && okay; j++) {
+        const q = pts[j];
+        if (Math.abs(p.x - q.x) < tw + TILE_GAP && Math.abs(p.y - q.y) < TILE_H + TILE_GAP) okay = false;
+      }
+    }
+    if (okay) return { tw, rx, ry, pts };
+  }
+  const tw = 96, rx = W / 2 - tw / 2 - 14;
+  return { tw, rx, ry, pts: Array.from({ length: count }, (_, i) => { const a = (start + i * step) * Math.PI / 180; return { x: rx * Math.cos(a), y: ry * Math.sin(a) }; }) };
+}
 function chipPlan(d) {
   let chipCount, moreN = 0;
   if (d.n <= 7) chipCount = d.n;
@@ -552,17 +596,20 @@ function update() {
     const dim = !!active && !isA;
     const n = N.n;
     const D0 = 108 + 3 * n;
-    const size = isA ? 150 : D0;
+    const size = isA ? (mode === 'phone' ? 104 : ACTIVE_CORE) : D0;
     const r = D0 / 2 + (dim ? 7 : 18);
     const { chipCount } = chipPlan(d);
+    const phoneList = mode === 'phone';
+    const orbit = isA && !phoneList ? orbitPlan(chipCount, activeWidth(d)) : null;
     N.cell.classList.toggle('active', isA);
     S(N.cell, { borderColor: isA ? rgba(d.color, 0.5) : 'rgba(255,255,255,0)', background: isA ? 'rgba(255,255,255,0.04)' : 'rgba(255,255,255,0)', opacity: dim ? 0.45 : 1 });
     N.inner.style.transform = `scale(${dim && mode === 'ring' ? 0.8 : 1})`;
-    S(N.ring, { left: `calc(50% - ${px(r)})`, top: `calc(50% - ${px(22 + r)})`, width: px(2 * r), height: px(2 * r), opacity: isA ? 0 : 1 });
+    if (orbit) S(N.ring, { left: `calc(50% - ${px(orbit.rx)})`, top: `calc(50% ${off(ORBIT_DY - orbit.ry)})`, width: px(2 * orbit.rx), height: px(2 * orbit.ry), opacity: 0.55, animation: 'none', transform: 'none' });
+    else S(N.ring, { left: `calc(50% - ${px(r)})`, top: `calc(50% - ${px(22 + r)})`, width: px(2 * r), height: px(2 * r), opacity: isA ? 0 : 1, animation: '' });
     S(N.core, {
       width: px(size), height: px(size),
-      left: isA ? '29px' : `calc(50% - ${px(size / 2)})`,
-      top: isA ? 'calc(50% - 80px)' : `calc(50% - ${px(22 + size / 2)})`,
+      left: isA ? (mode === 'phone' ? '20px' : `calc(50% - ${px(size / 2)})`) : `calc(50% - ${px(size / 2)})`,
+      top: isA ? (mode === 'phone' ? 'calc(50% - 70px)' : `calc(50% ${off(ORBIT_DY - size / 2)})`) : `calc(50% - ${px(22 + size / 2)})`,
       boxShadow: `0 0 0 6px ${rgba(d.color, 0.12)}, 0 0 44px ${rgba(d.color, isA ? 0.4 : 0.22)}`,
       animation: (isA || dim) ? 'none' : `cc-breathe 5s ease-in-out -${ci * 0.6}s infinite`,
     });
@@ -573,12 +620,16 @@ function update() {
       const { j, k, isChip, isNew } = m;
       let st;
       if (isA) {
-        // Compact report tiles (Dec 8): 30px tall on a 44px pitch, a gentle arc, capped width,
-        // so the gaps around them are dead space and brushing across a cluster doesn't hit one.
-        const y = (k - (chipCount - 1) / 2) * TILE_PITCH;
-        const x = (96 + Math.sqrt(40000 - y * y) - 132.3) * 0.35;
-        st = { left: px(196 + x), top: `calc(50% ${off(y - TILE_H / 2)})`, width: `min(${TILE_MAX_W}px, calc(100% - ${px(196 + x + 28)}))`, height: px(TILE_H),
-          padding: '0 10px', borderRadius: '9px', borderColor: isNew ? d.color : 'rgba(255,255,255,0.16)', background: 'rgba(255,255,255,0.06)',
+        let pos;
+        if (orbit) {
+          const p = orbit.pts[k] || { x: 0, y: 0 };
+          pos = { left: `calc(50% ${off(p.x - orbit.tw / 2)})`, top: `calc(50% ${off(ORBIT_DY + p.y - TILE_H / 2)})`, width: px(orbit.tw) };
+        } else {   // phone: compact list beside the core
+          const y = (k - (chipCount - 1) / 2) * (TILE_H + TILE_GAP);
+          pos = { left: '140px', top: `calc(50% ${off(y - TILE_H / 2)})`, width: 'calc(100% - 156px)' };
+        }
+        st = { ...pos, height: px(TILE_H),
+          padding: '0 10px', borderRadius: '9px', borderColor: isNew ? d.color : 'rgba(255,255,255,0.16)', background: 'rgba(21,19,46,0.92)',
           opacity: isChip ? 1 : 0, pointerEvents: isChip ? 'auto' : 'none', animation: 'none', transitionDelay: `${Math.round(k * 4) / 100}s` };
         m.node.tabIndex = isChip ? 0 : -1;
         m.node.querySelectorAll('span').forEach((s) => { s.style.opacity = 1; s.style.transitionDelay = `${Math.round((0.22 + k * 0.04) * 100) / 100}s`; });
@@ -598,8 +649,10 @@ function update() {
       left: isA ? '24px' : '50%', top: isA ? '18px' : `calc(50% ${off(-22 + D0 / 2 + 28)})`,
       transform: isA ? 'translateX(0%)' : 'translateX(-50%)', textAlign: isA ? 'left' : 'center',
     });
+    if (phoneList) S(N.cs, { left: '16px', right: 'auto', top: 'calc(50% + 46px)', width: '118px', flexDirection: 'column', gap: '6px', textAlign: 'left' });
+    else S(N.cs, { left: 'auto', right: '18px', top: '16px', width: 'auto', flexDirection: 'row', gap: '18px', textAlign: 'right' });
     S(N.cs, { opacity: isA ? 1 : 0, transitionDelay: isA ? '0.18s' : '0s' });
-    if (N.empty) S(N.empty, { left: '210px', top: 'calc(50% - 30px)', opacity: isA ? 1 : 0, transitionDelay: isA ? '0.2s' : '0s' });
+    if (N.empty) S(N.empty, { left: '50%', transform: 'translateX(-50%)', top: `calc(50% ${off(ORBIT_DY + ACTIVE_CORE / 2 + 16)})`, opacity: isA ? 1 : 0, transitionDelay: isA ? '0.2s' : '0s' });
   }
   if (centerNode) {
     centerNode.cell.classList.toggle('squeezed', anyActive);
