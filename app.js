@@ -281,13 +281,13 @@ function renderTiles() {
     const color = colorOf(t.cluster);
     const b = el('button', 'tile' + (t.live ? '' : ' nofeed') + (t.stale ? ' stale' : ''));
     b.type = 'button';
-    b.title = t.live ? `Source: ${t.source || ''}` : `No feed yet — ${t.need || ''}`;
-    b.setAttribute('aria-label', `${t.label} ${t.live ? t.value : 'no feed yet'}. Show ${t.cluster} cluster`);
+    b.title = t.live ? `Source: ${t.source || ''}` : `${t.offNote || 'No feed yet'} — ${t.need || ''}`;
+    b.setAttribute('aria-label', `${t.label} ${t.live ? t.value : (t.offNote || 'no feed yet')}. Show ${t.cluster} cluster`);
     const lab = el('span', 't-label'); const dot = el('i'); dot.style.background = color;
     lab.append(dot, el('span', '', t.label));
     const row = el('span', 't-row');
     row.append(el('span', 't-value', t.live ? t.value : '—'));
-    const note = el('span', 't-note', t.live ? (t.note || '') : 'No feed yet');
+    const note = el('span', 't-note', t.live ? (t.note || '') : (t.offNote || 'No feed yet'));
     note.style.color = t.live ? NOTE_COLOR[t.trend] || NOTE_COLOR.flat : NOTE_COLOR.flat;
     row.append(note);
     b.append(lab, row);
@@ -301,14 +301,14 @@ function renderTiles() {
       pl.setAttribute('vector-effect', 'non-scaling-stroke');
       svg.append(pl); b.append(svg);
     }
-    b.append(el('span', 't-src', t.live ? (t.stale ? 'STALE · ' : '') + shortSource(t.source) : shortNeed(t.need)));
+    b.append(el('span', 't-src', t.live ? (t.stale ? 'STALE · ' : '') + shortSource(t.source) : (t.needShort || shortNeed(t.need))));
     b.addEventListener('click', () => {
       if (clusters.some((c) => c.id === t.cluster)) { userInput(); peekClose(true); state.pin = t.cluster; state.hover = null; update(); }
     });
     els.tiles.append(b);
   }
 }
-const shortSource = (s) => String(s || '').replace(/ via MCP \(read-only\)/, '').replace(/ & Cash Position Tracker \(Finance Manager\)/, '').replace(/ \(public, this week\)/, '').split(' · ')[0];
+const shortSource = (s) => String(s || '').replace(/ › BCS Rolling 12M \(Horizon: YTD\), via weekly-company-video data\/week\.json/, ' R12').replace(/ via MCP \(read-only\)| \(read-only\)/, '').replace(/ via MCP \(read-only\)/, '').replace(/ & Cash Position Tracker \(Finance Manager\)/, '').replace(/ \(public, this week\)/, '').split(' · ')[0];
 const shortNeed = (s) => (/GA4|Google Analytics/.test(s || '') ? 'Needs a GA4 / traffic feed' : /Amex/.test(s || '') ? 'Needs a recurring Amex report' : 'No feed yet');
 
 // ----------------------------------------------------------------------------
