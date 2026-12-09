@@ -31,6 +31,7 @@ const META = {
   projects: { name: 'Department Projects', color: '#7C96FF' },
   implementations: { name: 'Implementations', color: '#4DB8FF' },
   support: { name: 'Support', color: '#34E0A1' },
+  cs: { name: 'Customer Success', color: '#EE5BF5' },
   assistant: { name: 'Personal Assistant', color: '#D5D8FF' },
   hr: { name: 'HR', color: '#B6F23C' },
   product: { name: 'Product', color: '#FF9F43' },
@@ -371,8 +372,10 @@ function orbitPlan(count, W) {
 }
 function chipPlan(d) {
   let chipCount, moreN = 0;
-  if (d.n <= 7) chipCount = d.n;
-  else { const k = Math.min(d.n, 6); moreN = d.n - k; chipCount = k + 1; }
+  // Every report gets its own tile (up to 10, which the orbit fits at every cluster width);
+  // only beyond that do the oldest fold into a "N more" chip.
+  if (d.n <= 10) chipCount = d.n;
+  else { const k = 9; moreN = d.n - k; chipCount = k + 1; }
   return { chipCount, moreN };
 }
 const layoutMode = () => { const w = window.innerWidth || 1440; return w < 720 ? 'phone' : (w < 1100 ? 'tablet' : 'ring'); };
@@ -426,7 +429,7 @@ function buildClusterDom() {
     const ring = el('div', 'ring'); ring.setAttribute('aria-hidden', 'true');
     const core = el('button', 'core'); core.type = 'button';
     const burst = el('span', 'burst'); burst.setAttribute('aria-hidden', 'true');
-    const hn = el('span', 'hn', d.name); hn.style.color = d.color; if (d.name.length > 12) hn.classList.add('long');
+    const hn = el('span', 'hn', d.name); hn.style.color = d.color; if (d.name.length > 12) hn.classList.add('long'); if (d.name.split(/\s+/).some((w) => w.length > 11)) hn.classList.add('xlong');
     core.append(burst, hn, el('span', 'hv', d.head[0]), el('span', 'hl', d.head[1]));
     S(core, { borderColor: d.color, boxShadow: `0 0 0 6px ${rgba(d.color, 0.12)}, 0 0 44px ${rgba(d.color, 0.22)}` });
     burst.style.borderColor = d.color;
@@ -588,7 +591,8 @@ function update() {
     for (let c = 0; c < cols; c++) colParts.push(c === aCol ? '2.8fr' : '1fr');
     if (hasCenter && mode === 'tablet') rowParts.push('270px');
     const restH = cols === 1 ? 240 : 300;
-    for (let r = 0; r < rowsN; r++) rowParts.push(aRow < 0 ? `${restH}px` : (r === aRow ? '400px' : `${restH}px`));
+    const aH = anyActive && mode === 'phone' ? Math.max(400, 150 + chipPlan(clusters[activeIdx]).chipCount * (TILE_H + TILE_GAP)) : 400;   // phone list grows with its tiles
+    for (let r = 0; r < rowsN; r++) rowParts.push(aRow < 0 ? `${restH}px` : (r === aRow ? px(aH) : `${restH}px`));
     els.clusters.style.gridTemplateColumns = colParts.join(' ');
     els.clusters.style.gridTemplateRows = rowParts.join(' ');
     if (hasCenter && mode === 'tablet') centerNode.cell.style.gridColumn = '1 / -1';
