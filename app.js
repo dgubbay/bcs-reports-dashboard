@@ -13,7 +13,6 @@ const LS_PASS = 'staticrypt_passphrase';      // shared with the hub's "remember
 const LS_EXP = 'staticrypt_expiration';
 const REMEMBER_DAYS = 30;
 const REFRESH_MS = 5 * 60 * 1000;
-const IDLE_TOUR_MS = 45 * 1000;               // gentle auto-tour after 45s without input (design's autoDemo)
 
 const OUTBOUND_BOARD_URL = 'https://dgubbay.github.io/bcs-outbound-board/';
 const OUTBOUND_PANELS = [
@@ -434,11 +433,14 @@ function buildClusterDom() {
     core.querySelector('.hl').style.color = d.color;
     core.addEventListener('click', () => {
       userInput();
-      if (state.pin === d.id) { state.pin = null; state.hover = null; } else { state.pin = d.id; state.hover = d.id; }
+      if (state.pin === d.id) { state.pin = null; state.hover = null; cell.dataset.noRehover = '1'; } else { state.pin = d.id; state.hover = d.id; }
       update();
     });
     core.addEventListener('focus', () => { if (state.hover !== d.id) { state.hover = d.id; update(); } });
-    cell.addEventListener('mouseenter', () => { userInput(); if (state.hover !== d.id) { state.hover = d.id; update(); } });
+    cell.addEventListener('mouseenter', (e) => { if (!movedRecently(e)) return; if (state.hover !== d.id) { state.hover = d.id; update(); } });
+    // pointer was parked here when the DOM appeared: the first real move inside counts as the hover
+    cell.addEventListener('mouseleave', () => { delete cell.dataset.noRehover; });
+    cell.addEventListener('mousemove', (e) => { if (state.hover === null && !peek.open && !cell.dataset.noRehover && movedRecently(e)) { state.hover = d.id; update(); } });
     const n = Math.min(d.n, 9);
     const { chipCount, moreN } = chipPlan(d);
     const moons = [];
@@ -456,7 +458,8 @@ function buildClusterDom() {
         m.addEventListener('click', (e) => { e.stopPropagation(); userInput(); peekClose(true); openFocus(d, chipCount - 1); });
       } else {
         // Hover (after a short intent delay) expands the report front and center; click pins it.
-        m.addEventListener('mouseenter', () => { peekSource(m, true); peekSchedule(m, d, k, PEEK_INTENT_MS); });
+        m.addEventListener('mouseenter', (e) => { if (!movedRecently(e)) return; peekSource(m, true); peekSchedule(m, d, k, PEEK_INTENT_MS); });
+        m.addEventListener('mousemove', (e) => { if (!peek.srcs.has(m) && !peek.open && movedRecently(e)) { peekSource(m, true); peekSchedule(m, d, k, PEEK_INTENT_MS); } });
         m.addEventListener('mouseleave', () => peekSource(m, false));
         m.addEventListener('focus', () => { userInput(); peekSchedule(m, d, k, PEEK_INTENT_MS); });
         m.addEventListener('click', (e) => { e.stopPropagation(); userInput(); peekClick(m, d, k); });
@@ -539,7 +542,8 @@ function buildCenter() {
   if (c) {
     const rep = { title: c.title, href: c.href, date: c.date, bot: c.bot };
     const pseudo = { id: 'center', name: 'Meeting Prep', color: CENTER_COLOR, reports: [rep], unit: 'report' };
-    cell.addEventListener('mouseenter', () => { userInput(); peekSource(cell, true); peekSchedule(cell, pseudo, 0, PEEK_CENTER_MS); });
+    cell.addEventListener('mouseenter', (e) => { if (!movedRecently(e)) return; peekSource(cell, true); peekSchedule(cell, pseudo, 0, PEEK_CENTER_MS); });
+    cell.addEventListener('mousemove', (e) => { if (!peek.srcs.has(cell) && !peek.open && movedRecently(e)) { peekSource(cell, true); peekSchedule(cell, pseudo, 0, PEEK_CENTER_MS); } });
     cell.addEventListener('mouseleave', () => peekSource(cell, false));
     cell.addEventListener('focus', () => { userInput(); peekSchedule(cell, pseudo, 0, PEEK_CENTER_MS); });
     cell.addEventListener('click', () => { userInput(); peekClick(cell, pseudo, 0); });
@@ -665,7 +669,15 @@ function update() {
 }
 
 const lastMouse = { x: -1, y: -1 };
-addEventListener('pointermove', (e) => { lastMouse.x = e.clientX; lastMouse.y = e.clientY; }, { passive: true });
+let lastMoveAt = 0;
+addEventListener('pointermove', (e) => {
+  if (e.pointerType === 'mouse' && e.clientX === lastMouse.x && e.clientY === lastMouse.y) return;   // synthetic move after a re-render
+  lastMouse.x = e.clientX; lastMouse.y = e.clientY; lastMoveAt = Date.now();
+}, { passive: true, capture: true });
+// A hover counts only when the pointer actually moved just now (not when the DOM re-rendered under a parked mouse).
+// Boundary events fire before pointermove, so a mouseenter at a new position also counts as a real move.
+const movedRecently = (e) => Date.now() - lastMoveAt < 250 ||
+  (!!e && lastMouse.x >= 0 && (e.clientX !== lastMouse.x || e.clientY !== lastMouse.y));
 function measure() {
   if (layoutMode() !== placedMode || colsFor() !== state.cols) update();
 }
@@ -773,18 +785,8 @@ peekFrame.addEventListener('load', () => {
   if (doc) doc.addEventListener('keydown', (e) => { if (e.key === 'Escape') peekClose(); });
 });
 
-// Idle auto-tour (the design's autoDemo), only after a long pause and never while hovering or pinned.
-let lastInput = Date.now(), tourStep = 0;
-function userInput() { lastInput = Date.now(); if (state.demo) { state.demo = null; tourStep = 0; update(); } }
-setInterval(() => {
-  if (reducedMotion || !clusters.length || els.app.hidden || !els.focus.hidden || peek.open) return;
-  if (state.hover || state.pin || Date.now() - lastInput < IDLE_TOUR_MS) { if (state.demo) { state.demo = null; update(); } return; }
-  const ids = clusters.map((d) => d.id);
-  const next = tourStep % 3 < 2 ? ids[Math.floor(tourStep / 3) % ids.length] : null;
-  tourStep++;
-  if (next !== state.demo) { state.demo = next; update(); }
-}, 1300);
-['pointermove', 'keydown', 'touchstart', 'wheel'].forEach((ev) => addEventListener(ev, () => { lastInput = Date.now(); if (state.demo) { state.demo = null; update(); } }, { passive: true }));
+// No idle auto-tour: clusters open only on a deliberate hover or click.
+function userInput() {}
 
 // ----------------------------------------------------------------------------
 // focus viewer
@@ -844,7 +846,7 @@ addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
   if (peek.open) peekClose();
   else if (!els.focus.hidden) closeFocus();
-  else if (state.pin || state.hover) { state.pin = null; state.hover = null; update(); }
+  else if (state.pin || state.hover) { document.querySelectorAll('.cell[data-cluster]').forEach((c) => { c.dataset.noRehover = '1'; }); state.pin = null; state.hover = null; update(); }
 });
 
 // ----------------------------------------------------------------------------
@@ -868,6 +870,7 @@ function applyManifest(manifest, announce) {
     stats = manifest.stats || { tiles: [], clusters: {} };
     manifestStamp = stamp;
     if (state.pin && !clusters.some((d) => d.id === state.pin)) state.pin = null;
+    if (!movedRecently()) state.hover = null;   // a background refresh never opens or keeps open a cluster by itself
     buildClusterDom();
     renderTiles();
     update();
